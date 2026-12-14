@@ -1,0 +1,224 @@
+{
+  "schema_version": 1,
+  "head_unit": [
+    {
+      "class": "HWEL",
+      "id": "000000F7",
+      "variant": "HU_CIC (F-series CIC-HIGH Professional)",
+      "notes": "F10/F01/F07 Harman/Becker CIC-HIGH hardware base module"
+    },
+    {
+      "class": "HWEL",
+      "id": "00000332",
+      "variant": "HU_CIC (F-series CIC-HIGH Professional)",
+      "notes": "F10/F01/F07 Harman/Becker CIC-HIGH hardware secondary module"
+    },
+    {
+      "class": "HWEL",
+      "id": "0000018A",
+      "variant": "HU_CIC (F-series CIC-HIGH Professional)",
+      "notes": "F01/F10/F25/early-F30 BMW Professional Navigation head unit (Harman Becker)"
+    },
+    {
+      "class": "HWEL",
+      "id": "00000215",
+      "variant": "HU_CIC (F-series CIC-HIGH Professional ECE/US)",
+      "notes": "F-series CIC-HIGH hardware revision with integrated HD/MOST gateway"
+    },
+    {
+      "class": "HWEL",
+      "id": "000006E1",
+      "variant": "HU_CHAMP2 (F-series Business / Entry CIC)",
+      "notes": "F20/F30/F25 Magneti Marelli / Harman Business navigation head unit"
+    }
+  ],
+  "firmware": [
+    {
+      "class": "SWFL",
+      "id": "00000462",
+      "main": 8,
+      "sub": 4,
+      "level": "Late F-series CIC (C1A-equivalent era, ~2012-07+)",
+      "i_level_hint": "F010-12-07-5xx / F020-12-07-5xx",
+      "carplay_tier": "c1a",
+      "notes": "Final mainstream F-series CIC application firmware generation"
+    },
+    {
+      "class": "SWFL",
+      "id": "00000462",
+      "main": 5,
+      "sub": 2,
+      "level": "Mid F-series CIC (C13/C16-equivalent era, ~2011)",
+      "i_level_hint": "F010-11-03-5xx / F010-11-09-5xx",
+      "carplay_tier": "c13",
+      "notes": "Mid-lifecycle F-series CIC firmware; supports BMW Apps / Combox media updates"
+    },
+    {
+      "class": "SWFL",
+      "id": "00000462",
+      "main": 2,
+      "level": "Early F-series CIC (C08/C0D-equivalent era, ~2009-2010)",
+      "i_level_hint": "F001-09-09-xxx / F010-10-03-xxx",
+      "carplay_tier": "pre_c13",
+      "notes": "Early F01/F10 CIC software baseline (pre-BMW Apps)"
+    },
+    {
+      "class": "SWFL",
+      "id": "0000079B",
+      "main": 6,
+      "level": "F-series CHAMP2 (Business CIC era, ~2012+)",
+      "i_level_hint": "F020-12-07-5xx / F020-13-03-5xx",
+      "carplay_tier": "champ2",
+      "notes": "F20/F30 CHAMP2 head-unit application software"
+    },
+    {
+      "class": "BTLD",
+      "id": "0000045E",
+      "level": "HU_CIC Bootloader",
+      "notes": "Primary F-series HU_CIC flash bootloader"
+    },
+    {
+      "class": "BTLD",
+      "id": "00000799",
+      "level": "HU_CHAMP2 Bootloader",
+      "notes": "Primary F-series CHAMP2 flash bootloader"
+    },
+    {
+      "class": "BTLD",
+      "id": "000003FC",
+      "level": "HU_CIC Bootloader (F10 CIC-HIGH)",
+      "notes": "Real F-series HU_CIC flash bootloader (008.017.002)"
+    },
+    {
+      "class": "SWFL",
+      "id": "00000416",
+      "main": 8,
+      "sub": 17,
+      "level": "Mid F-series CIC (2011-06 / C13–C16 era, 008.017.002)",
+      "i_level_hint": "F010-11-07 / F010-11-09",
+      "carplay_tier": "c13",
+      "notes": "HU_CIC application software flash (post-C13 BMW Apps / A4A era)"
+    },
+    {
+      "class": "SWFL",
+      "id": "00000417",
+      "main": 8,
+      "sub": 17,
+      "level": "Mid F-series CIC (2011-06 / C13–C16 era, 008.017.002)",
+      "i_level_hint": "F010-11-07 / F010-11-09",
+      "carplay_tier": "c13",
+      "notes": "HU_CIC application software flash"
+    },
+    {
+      "class": "SWFL",
+      "id": "00000415",
+      "main": 8,
+      "sub": 17,
+      "level": "Mid F-series CIC (2011-06 / C13–C16 era, 008.017.002)",
+      "i_level_hint": "F010-11-07 / F010-11-09",
+      "carplay_tier": "c13",
+      "notes": "HU_CIC application software flash"
+    },
+    {
+      "class": "SWFL",
+      "id": "0000042B",
+      "main": 8,
+      "sub": 17,
+      "level": "Mid F-series CIC (2011-06 / C13–C16 era, 008.017.002)",
+      "i_level_hint": "F010-11-07 / F010-11-09",
+      "carplay_tier": "c13",
+      "notes": "HU_CIC application software flash"
+    },
+    {
+      "class": "SWFL",
+      "id": "0000045E",
+      "main": 8,
+      "sub": 17,
+      "level": "Mid F-series CIC (2011-06 / C13–C16 era, 008.017.002)",
+      "i_level_hint": "F010-11-07 / F010-11-09",
+      "carplay_tier": "c13",
+      "notes": "HU_CIC application software flash"
+    },
+    {
+      "class": "SWFL",
+      "id": "0000053E",
+      "main": 8,
+      "sub": 17,
+      "level": "Mid F-series CIC (2011-06 / C13–C16 era, 008.017.002)",
+      "i_level_hint": "F010-11-07 / F010-11-09",
+      "carplay_tier": "c13",
+      "notes": "HU_CIC application software flash"
+    },
+    {
+      "class": "SWFL",
+      "id": "000003A6",
+      "main": 8,
+      "sub": 17,
+      "level": "Mid F-series CIC (2011-06 / C13–C16 era, 008.017.002)",
+      "i_level_hint": "F010-11-07 / F010-11-09",
+      "carplay_tier": "c13",
+      "notes": "HU_CIC application software flash"
+    },
+    {
+      "class": "SWFL",
+      "id": "0000045D",
+      "main": 8,
+      "sub": 17,
+      "level": "Mid F-series CIC (2011-06 / C13–C16 era, 008.017.002)",
+      "i_level_hint": "F010-11-07 / F010-11-09",
+      "carplay_tier": "c13",
+      "notes": "HU_CIC application software flash"
+    },
+    {
+      "class": "CAFD",
+      "id": "000000F9",
+      "main": 6,
+      "sub": 8,
+      "level": "HU_CIC Coding Data (C13/C16 era, F010-11-07/11-09)",
+      "i_level_hint": "F010-11-07 / F010-11-09",
+      "notes": "F-series HU_CIC coding parameter file (post-C13)"
+    },
+    {
+      "class": "CAFD",
+      "id": "000000F9",
+      "main": 7,
+      "level": "HU_CIC Coding Data (C1A era, F010-12-07+)",
+      "i_level_hint": "F010-12-07+",
+      "notes": "Late F-series HU_CIC coding parameter file"
+    },
+    {
+      "class": "IBAD",
+      "id": "0000043F",
+      "level": "HU_CIC Interactive Owner's Manual",
+      "notes": "F-series HU_CIC board documentation package"
+    },
+    {
+      "class": "IBAD",
+      "id": "00000440",
+      "level": "HU_CIC Interactive Owner's Manual",
+      "notes": "F-series HU_CIC board documentation package"
+    },
+    {
+      "class": "ENTD",
+      "id": "000002E8",
+      "level": "HU_CIC Gracenote Media Database",
+      "notes": "F-series HU_CIC entertainment / Gracenote DB"
+    },
+    {
+      "class": "NAVD",
+      "id": "00005C4A",
+      "level": "HU_CIC Navigation Map Data",
+      "notes": "F-series HU_CIC installed navigation map container"
+    }
+  ],
+  "component_role": [
+    { "class": "HWEL", "description": "Hardware Element (physical ECU hardware variant)" },
+    { "class": "BTLD", "description": "Bootloader (flash programming & startup monitor)" },
+    { "class": "SWFL", "description": "Software Flash (core head-unit application firmware)" },
+    { "class": "CAFD", "description": "Coding Adapter Data (FDL/VO coding parameter set)" },
+    { "class": "IBAD", "description": "Interactive Owner's Manual / Board Documentation" },
+    { "class": "ENTD", "description": "Entertainment Data (Gracenote / media DB)" },
+    { "class": "NAVD", "description": "Navigation Map / Routing Data" },
+    { "class": "SWFK", "description": "Software Flash Key / Signature Container" }
+  ]
+}

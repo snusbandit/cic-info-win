@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BMW F-Series CIC Firmware Checker (OBDLink EX)</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <div class="m-stripes" aria-hidden="true">
+          <span class="s1"></span><span class="s2"></span><span class="s3"></span>
+        </div>
+        <div>
+          <h1>BMW F-Series CIC Firmware Checker</h1>
+          <p class="subtitle">OBDLink EX &bull; BN2020 D-CAN (0x6F1 &harr; 0x663) &bull; ECU 0x63 HU_CIC</p>
+        </div>
+      </div>
+      <div class="topbar-actions">
+        <span class="pill pill-safe" title="Only UDS 0x22 ReadDataByIdentifier is allowed">READ-ONLY UDS (0x22)</span>
+        <button id="quitBtn" type="button" class="btn btn-ghost">Quit App</button>
+      </div>
+    </header>
+
+    <main class="main-grid">
+      <section class="card control-card" aria-labelledby="conn-heading">
+        <div class="card-head">
+          <h2 id="conn-heading">Connection &amp; Scan</h2>
+          <div class="segmented" role="group" aria-label="Scan mode">
+            <button type="button" id="modeLiveBtn" class="seg-btn active">Live Car (OBDLink EX)</button>
+            <button type="button" id="modeSimBtn" class="seg-btn">Offline Simulator</button>
+          </div>
+        </div>
+
+        <form id="scanForm" class="form-grid">
+          <div id="liveFields" class="field-group">
+            <div class="field">
+              <label for="portSelect">COM / Serial Port</label>
+              <div class="inline-row">
+                <select id="portSelect" name="port">
+                  <option value="">Auto-detect OBDLink EX</option>
+                </select>
+                <button type="button" id="refreshPortsBtn" class="btn btn-secondary">Refresh</button>
+              </div>
+              <small id="portHint" class="hint">Auto-detect scans FTDI / OBDLink EX ports first.</small>
+            </div>
+
+            <div class="field">
+              <label for="baudSelect">Baud Rate</label>
+              <select id="baudSelect" name="baud">
+                <option value="0">Auto-probe (115200 / 2M / 500k / 38400)</option>
+                <option value="115200">115200 (OBDLink EX default)</option>
+                <option value="2000000">2000000</option>
+                <option value="500000">500000</option>
+                <option value="38400">38400</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="simFields" class="field-group hidden">
+            <div class="field">
+              <label for="simProfileSelect">Simulated Vehicle Profile</label>
+              <select id="simProfileSelect" name="simProfile">
+                <option value="f10-cic-late">F10 CIC Late (C1A-era, CarPlay Ready)</option>
+                <option value="f10-cic-mid">F10 CIC Mid (C13-era, CarPlay Ready)</option>
+                <option value="f10-cic-early">F10 CIC Early (Pre-C13, Update Required)</option>
+                <option value="f30-champ2">F30 CHAMP2 (Business CIC, Not Supported)</option>
+                <option value="asleep">Asleep / Ignition Off (NO DATA Test)</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field-group two-col">
+            <div class="field">
+              <label for="framingSelect">ISO-TP Framing</label>
+              <select id="framingSelect" name="framing">
+                <option value="hw">STN Hardware ISO-TP (Recommended)</option>
+                <option value="raw">Software Raw ISO-TP (Fallback)</option>
+              </select>
+            </div>
+
+            <div class="field">
+              <label for="ecuInput">ECU Address (Hex)</label>
+              <input id="ecuInput" name="ecu" type="text" value="63" maxlength="4" pattern="[0-9a-fA-FxX]+" />
+            </div>
+          </div>
+
+          <div class="submit-row">
+            <p class="checklist">Before live scan: plug in OBDLink EX, turn ignition ON (Terminal 15), and make sure iDrive is awake.</p>
+            <button id="scanBtn" type="submit" class="btn btn-primary">Check CIC Firmware</button>
+          </div>
+        </form>
+
+        <div id="statusBanner" class="status-banner hidden" role="status" aria-live="polite"></div>
+      </section>
+
+      <section id="resultsSection" class="results-stack hidden" aria-live="polite">
+        <div id="carplayCard" class="card carplay-card">
+          <div class="carplay-top">
+            <span id="carplayBadge" class="badge"></span>
+            <h2 id="carplayHeadline"></h2>
+          </div>
+          <p id="carplayDetails" class="carplay-details"></p>
+          <p id="carplayNextStep" class="carplay-next"></p>
+        </div>
+
+        <div class="summary-grid">
+          <article class="card metric-card">
+            <span class="metric-label">Head Unit</span>
+            <strong id="huVariant" class="metric-value"></strong>
+            <small id="huNotes" class="metric-sub"></small>
+          </article>
+          <article class="card metric-card">
+            <span class="metric-label">Firmware Level</span>
+            <strong id="fwLevel" class="metric-value"></strong>
+            <small id="iLevelHint" class="metric-sub"></small>
+          </article>
+          <article class="card metric-card">
+            <span class="metric-label">Programming Date &amp; SVK</span>
+            <strong id="progDate" class="metric-value"></strong>
+            <small id="svkMeta" class="metric-sub"></small>
+          </article>
+          <article class="card metric-card">
+            <span class="metric-label">Adapter &amp; Framing</span>
+            <strong id="adapterInfo" class="metric-value"></strong>
+            <small id="framingInfo" class="metric-sub"></small>
+          </article>
+        </div>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>ECU Identification (UDS F1xx DIDs)</h2>
+            <div class="btn-row">
+              <button type="button" id="copySummaryBtn" class="btn btn-secondary">Copy Summary</button>
+              <button type="button" id="downloadJsonBtn" class="btn btn-secondary">Download JSON Report</button>
+            </div>
+          </div>
+          <dl id="didList" class="did-grid"></dl>
+        </section>
+
+        <section class="card">
+          <div class="card-head">
+            <h2>Decoded SVK Modules (22 F1 01)</h2>
+            <span id="unmappedPill" class="pill"></span>
+          </div>
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th scope="col">Class</th>
+                  <th scope="col">SGBM ID</th>
+                  <th scope="col">Version</th>
+                  <th scope="col">Full Identifier</th>
+                  <th scope="col">Match / Role</th>
+                </tr>
+              </thead>
+              <tbody id="svkTableBody"></tbody>
+            </table>
+          </div>
+        </section>
+      </section>
+
+      <details id="traceDetails" class="card trace-card">
+        <summary>Wire Trace Log (AT &amp; CAN Hex)</summary>
+        <pre id="traceOutput" class="trace-pre">No scan run yet.</pre>
+      </details>
+    </main>
+  </div>
+  <script src="/app.js"></script>
+</body>
+</html>
