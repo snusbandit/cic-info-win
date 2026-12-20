@@ -18,6 +18,16 @@ type rawDbFile struct {
 	HeadUnit      []HeadUnitRule      `json:"head_unit"`
 	Firmware      []FirmwareRule      `json:"firmware"`
 	ComponentRole []ComponentRoleRule `json:"component_role"`
+	ESeriesZB     []ESeriesZBRule     `json:"e_series_zb"`
+}
+
+type ESeriesZBRule struct {
+	ECU         string `json:"ecu"`
+	ZB          string `json:"zb"`
+	CodingIndex string `json:"coding_index,omitempty"`
+	Label       string `json:"label"`
+	Source      string `json:"source,omitempty"`
+	Notes       string `json:"notes,omitempty"`
 }
 
 type HeadUnitRule struct {
@@ -50,6 +60,7 @@ type FirmwareDb struct {
 	headUnits []HeadUnitRule
 	firmwares []FirmwareRule
 	roles     map[string]string
+	eSeriesZB []ESeriesZBRule
 }
 
 type AnnotatedSgbm struct {
@@ -83,13 +94,15 @@ type FirmwareReport struct {
 }
 
 type InspectionReport struct {
+	Protocol   string         `json:"protocol"` // "uds" or "kwp2000"
 	Connection string         `json:"connection"`
 	EcuAddress string         `json:"ecuAddress"`
 	Adapter    AdapterInfo    `json:"adapter"`
 	Dids       CicDidSnapshot `json:"dids"`
 	Svk        Svk            `json:"svk"`
+	ESeries    *ESeriesReport `json:"eSeries,omitempty"`
 	Firmware   FirmwareReport `json:"firmware"`
-	SvkRawHex  string         `json:"svkRawHex"`
+	SvkRawHex  string         `json:"svkRawHex,omitempty"`
 	Trace      []TraceEntry   `json:"trace,omitempty"`
 }
 
@@ -114,6 +127,7 @@ func LoadFirmwareDb(overridePath string) (*FirmwareDb, error) {
 		base.HeadUnit = append(extra.HeadUnit, base.HeadUnit...)
 		base.Firmware = append(extra.Firmware, base.Firmware...)
 		base.ComponentRole = append(base.ComponentRole, extra.ComponentRole...)
+		base.ESeriesZB = append(extra.ESeriesZB, base.ESeriesZB...)
 	}
 
 	roles := make(map[string]string, len(base.ComponentRole))
@@ -125,7 +139,62 @@ func LoadFirmwareDb(overridePath string) (*FirmwareDb, error) {
 		headUnits: base.HeadUnit,
 		firmwares: base.Firmware,
 		roles:     roles,
+		eSeriesZB: base.ESeriesZB,
 	}, nil
+}
+
+func (db *FirmwareDb) MatchESeriesZB(ecuHex, zb string) *ESeriesZBRule {
+	normEcu := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(ecuHex), "0x"))
+	normZB := strings.TrimLeft(strings.TrimSpace(zb), "0")
+	if normZB == "" {
+		return nil
+	}
+	for i := range db.eSeriesZB {
+		r := &db.eSeriesZB[i]
+		rEcu := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(r.ECU), "0x"))
+		rZB := strings.TrimLeft(strings.TrimSpace(r.ZB), "0")
+		if rEcu == normEcu && rZB == normZB {
+			return r
+		}
+	}
+	return nil
+}
+
+func AssessESeriesCarPlay(codingIndex uint8, ciHex, progDate string) CarPlayAssessment {
+	if codingIndex >= 0x1A {
+		return CarPlayAssessment{
+			Status:   "ready_c1a",
+			Badge:    "LIKELY READY (E-SERIES " + ciHex + ")",
+			Headline: fmt.Sprintf("E-Series CIC %s — likely compatible with cic_cpl DSP image 2363004", ciHex),
+			Details:  "Coding index C1A+ is the final E-series CIC branch with BMW Apps / TerminalUI support. cic_cpl's dspload verifies dvd_dm642.bin safely before modifying flash.",
+			NextStep: "Ensure A4A, A4A REMOTE_APPS, TERMINAL_UI, CONNECTED_DRIVE, and REMOTE_HMI are coded aktiv (plus SVS if Combox is fitted), then test cic_cpl and check CICINFO.TXT.",
+		}
+	}
+	if codingIndex >= 0x13 {
+		return CarPlayAssessment{
+			Status:   "ready_c13",
+			Badge:    "LIKELY READY (E-SERIES " + ciHex + ")",
+			Headline: fmt.Sprintf("E-Series CIC %s — post-C13 branch (check DSP image with cic_cpl)", ciHex),
+			Details:  "C13 introduced the BMW Apps PluginApp host. C13 maps to cic_cpl DSP image 2356132-20100420; C16/C18 builds should confirm their dvd_dm642.bin and HmiMain profile via CICINFO.TXT.",
+			NextStep: "Verify BMW Apps coding. If dspload or CPPlugin rejects this build, flash 63 → 62 → A0 to C1A via ICOM-B + WinKFP.",
+		}
+	}
+	if codingIndex > 0 {
+		return CarPlayAssessment{
+			Status:   "too_old",
+			Badge:    "UPDATE REQUIRED (E-SERIES " + ciHex + ")",
+			Headline: fmt.Sprintf("Pre-C13 E-series CIC (%s) — missing BMW Apps / TerminalUI host", ciHex),
+			Details:  "E-series CIC builds prior to C13 (e.g. C08–C10) lack libAppFramework and TerminalUI, so cic_cpl's CPPlugin.so cannot load.",
+			NextStep: "Update the CIC to C1A (WinKFP flash order 63 → 62 → A0 via ICOM-B / MOST with stable power supply) before attempting cic_cpl.",
+		}
+	}
+	return CarPlayAssessment{
+		Status:   "unmapped",
+		Badge:    "UNMAPPED E-SERIES CIC",
+		Headline: "Could not determine E-series CIC Coding Index",
+		Details:  "Check the raw KWP2000 IDENT response and programming date (" + progDate + ") below.",
+		NextStep: "Verify CIC version in INPA / Tool32 (CICR) before installing cic_cpl.",
+	}
 }
 
 func (db *FirmwareDb) Annotate(svk Svk) FirmwareReport {
@@ -304,7 +373,8 @@ func normalizeHexID(id string) string {
 }
 
 type ScanOptions struct {
-	Mode       string `json:"mode"` // "live" or "sim"
+	Mode       string `json:"mode"`     // "live" or "sim"
+	Protocol   string `json:"protocol"` // "auto", "uds", or "kwp"
 	SimProfile string `json:"simProfile"`
 	Port       string `json:"port"`
 	Baud       uint32 `json:"baud"`
@@ -372,7 +442,7 @@ func RunScan(opts ScanOptions) (InspectionReport, []TraceEntry, error) {
 	}
 	defer tr.Close()
 
-	report, err := RunInspectionWithTransport(tr, ecuAddr, framing, db, &trace)
+	report, err := RunInspectionWithOptions(tr, ecuAddr, framing, opts.Protocol, db, &trace)
 	report.Trace = trace
 	return report, trace, err
 }
@@ -384,15 +454,42 @@ func RunInspectionWithTransport(
 	db *FirmwareDb,
 	trace *[]TraceEntry,
 ) (InspectionReport, error) {
+	return RunInspectionWithOptions(tr, ecuAddr, framing, "auto", db, trace)
+}
+
+func RunInspectionWithOptions(
+	tr ByteTransport,
+	ecuAddr uint8,
+	framing FramingMode,
+	protocol string,
+	db *FirmwareDb,
+	trace *[]TraceEntry,
+) (InspectionReport, error) {
+	mode := strings.ToLower(strings.TrimSpace(protocol))
+	if mode == "" {
+		mode = "auto"
+	}
+
 	stn := NewStnClient(tr, ecuAddr, framing, trace)
 	adapter, err := stn.Initialize()
 	if err != nil {
 		return InspectionReport{}, err
 	}
 
+	if mode == "kwp" {
+		return runKwpInspection(stn, adapter, ecuAddr, db)
+	}
+
 	uds := NewUdsClient(stn)
 	snap, err := uds.QueryCicSnapshot()
 	if err != nil {
+		if mode == "auto" {
+			if cicErr, ok := err.(*CicError); ok && cicErr.Code == "UDS_NRC" &&
+				(cicErr.NRC == 0x11 || cicErr.NRC == 0x31 || cicErr.NRC == 0x12 || cicErr.NRC == 0x13) {
+				addTrace(trace, "INFO", fmt.Sprintf("ECU rejected UDS 22 F1 01 (NRC 0x%02X); falling back to E-series KWP2000 (1A 80 / AIF)", cicErr.NRC))
+				return runKwpInspection(stn, adapter, ecuAddr, db)
+			}
+		}
 		return InspectionReport{}, err
 	}
 
@@ -404,6 +501,7 @@ func RunInspectionWithTransport(
 	fw := db.Annotate(svk)
 
 	return InspectionReport{
+		Protocol:   "uds",
 		Connection: tr.Description(),
 		EcuAddress: fmt.Sprintf("0x%02X", ecuAddr),
 		Adapter:    adapter,
@@ -411,5 +509,53 @@ func RunInspectionWithTransport(
 		Svk:        svk,
 		Firmware:   fw,
 		SvkRawHex:  strings.ToUpper(hex.EncodeToString(snap.SvkRaw)),
+	}, nil
+}
+
+func runKwpInspection(stn *StnClient, adapter AdapterInfo, ecuAddr uint8, db *FirmwareDb) (InspectionReport, error) {
+	kwp := NewKwpClient(stn)
+	es, err := kwp.QueryESeriesCic(ecuAddr, db)
+	if err != nil {
+		return InspectionReport{}, err
+	}
+
+	primary := es.Modules[0]
+	var ciByte uint8
+	ciHex := es.PrimaryCodingIndex
+	var mfgDate, partNo, supplier string
+	if primary.Ident != nil {
+		ciByte = primary.Ident.CodingIndex
+		mfgDate = primary.Ident.ManufacturingDate
+		partNo = primary.Ident.BmwPartNumber
+		supplier = primary.Ident.SupplierID
+	}
+
+	fwLevel := fmt.Sprintf("E-series CIC %s", ciHex)
+	if es.PrimaryZbNumber != "" {
+		fwLevel += fmt.Sprintf(" (ZB %s)", es.PrimaryZbNumber)
+	}
+	if primary.ZbMapped && primary.ZbLabel != "" {
+		fwLevel = primary.ZbLabel + fmt.Sprintf(" (%s, ZB %s)", ciHex, es.PrimaryZbNumber)
+	}
+
+	return InspectionReport{
+		Protocol:   "kwp2000",
+		Connection: stn.transport.Description(),
+		EcuAddress: fmt.Sprintf("0x%02X", ecuAddr),
+		Adapter:    adapter,
+		Dids: CicDidSnapshot{
+			Vin:               es.Vin,
+			SparePartNumber:   partNo,
+			ManufacturingDate: mfgDate,
+			SystemSupplier:    supplier,
+		},
+		ESeries: &es,
+		Firmware: FirmwareReport{
+			HeadUnitVariant: "HU_CIC (E-series BN2000 / CICR)",
+			HeadUnitNotes:   fmt.Sprintf("Detected via KWP2000 across %d module(s)", len(es.Modules)),
+			FirmwareLevel:   fwLevel,
+			Entries:         []AnnotatedSgbm{},
+			CarPlay:         AssessESeriesCarPlay(ciByte, ciHex, es.ProgrammingDate),
+		},
 	}, nil
 }

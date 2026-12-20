@@ -48,7 +48,7 @@ func ErrNoData(ecu uint8) *CicError {
 func ErrReadOnlyViolation(sid uint8) *CicError {
 	return &CicError{
 		Code:    "READ_ONLY_VIOLATION",
-		Message: fmt.Sprintf("Safety block: UDS service 0x%02X is not permitted (strictly read-only tool allows only 0x22 and 0x3E)", sid),
+		Message: fmt.Sprintf("Safety block: diagnostic service 0x%02X is not permitted (strictly read-only tool allows only 0x22, 0x1A, and 0x3E)", sid),
 	}
 }
 

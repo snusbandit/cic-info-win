@@ -162,3 +162,29 @@ func TestHeartbeatAndShutdown(t *testing.T) {
 		t.Fatalf("expected 200 from shutdown, got %d", recSD.Code)
 	}
 }
+
+func TestScanEndpointESeriesAutoFallback(t *testing.T) {
+	srv, err := NewServer("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := srv.Handler()
+
+	body := `{"mode":"sim","protocol":"auto","simProfile":"e90-cic-c1a","ecuHex":"63"}`
+	req := httptest.NewRequest(http.MethodPost, "/api/scan", strings.NewReader(body))
+	req.Host = "127.0.0.1:8080"
+	req.Header.Set("X-Session-Token", srv.Token())
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rec.Code, rec.Body.String())
+	}
+
+	var report obd.InspectionReport
+	if err := json.Unmarshal(rec.Body.Bytes(), &report); err != nil {
+		t.Fatal(err)
+	}
+	if report.Protocol != "kwp2000" || report.Firmware.CarPlay.Status != "ready_c1a" || report.ESeries == nil || len(report.ESeries.Modules) != 3 {
+		t.Fatalf("unexpected E-series API response: %+v", report)
+	}
+}

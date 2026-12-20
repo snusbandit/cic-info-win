@@ -246,5 +246,47 @@
     { "class": "ENTD", "description": "Entertainment Data (Gracenote / media DB)" },
     { "class": "NAVD", "description": "Navigation Map / Routing Data" },
     { "class": "SWFK", "description": "Software Flash Key / Signature Container" }
+  ],
+  "e_series_zb": [
+    {
+      "ecu": "63",
+      "zb": "9283418",
+      "coding_index": "C1A",
+      "label": "E-Series CIC-HIGH Application (C1A, ECE)",
+      "source": "reference",
+      "notes": "E9x/E-series ECE C1A application dataset (WinKFP CI63F1)"
+    },
+    {
+      "ecu": "63",
+      "zb": "9273158",
+      "coding_index": "C13",
+      "label": "E-Series CIC-HIGH Application (C13/C16, ECE)",
+      "source": "reference",
+      "notes": "E9x/E-series ECE C13/C16 application dataset (WinKFP CI63F1)"
+    },
+    {
+      "ecu": "62",
+      "zb": "9284327",
+      "coding_index": "C1A",
+      "label": "E9x CIC Gateway / MOSTGW (C1A)",
+      "source": "reference",
+      "notes": "E90/E91/E92/E93 CIC gateway dataset (WinKFP CI62F1)"
+    },
+    {
+      "ecu": "62",
+      "zb": "9273169",
+      "coding_index": "C13",
+      "label": "E60 CIC Gateway / MOSTGW (C13)",
+      "source": "reference",
+      "notes": "E60/E61 CIC gateway dataset (WinKFP CI62F1)"
+    },
+    {
+      "ecu": "62",
+      "zb": "9273190",
+      "coding_index": "C1A",
+      "label": "E60 CIC Gateway / MOSTGW (C1A)",
+      "source": "reference",
+      "notes": "E60/E61 late CIC gateway dataset (WinKFP CI62F1)"
+    }
   ]
 }

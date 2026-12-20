@@ -25,7 +25,7 @@ import (
 //go:embed assets/*
 var embeddedAssets embed.FS
 
-const AppVersion = "0.1.1"
+const AppVersion = "0.2.0"
 
 type Server struct {
 	token        string

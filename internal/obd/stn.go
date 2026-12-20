@@ -130,10 +130,6 @@ func (c *StnClient) Initialize() (AdapterInfo, error) {
 		return AdapterInfo{}, err
 	}
 
-	rxID := uint16(0x600) + uint16(c.ecuAddr)
-	ecuHex := fmt.Sprintf("%02X", c.ecuAddr)
-	rxHex := fmt.Sprintf("%03X", rxID)
-
 	if c.framing == FramingRawIso {
 		for _, cmd := range []string{
 			"AT S1",
@@ -142,7 +138,6 @@ func (c *StnClient) Initialize() (AdapterInfo, error) {
 			"AT CAF 0",
 			"AT CEA",
 			"AT SH 6F1",
-			"AT CRA " + rxHex,
 		} {
 			if err := c.sendAtOK(cmd, 800*time.Millisecond); err != nil {
 				return AdapterInfo{}, err
@@ -155,15 +150,20 @@ func (c *StnClient) Initialize() (AdapterInfo, error) {
 			"AT CAF 1",
 			"AT TA F1",
 			"AT SH 6F1",
-			"AT CRA " + rxHex,
-			"AT CEA " + ecuHex,
 			"AT FC SH 6F1",
-			fmt.Sprintf("AT FC SD %s300000", ecuHex),
-			"AT FC SM 1",
 		} {
 			if err := c.sendAtOK(cmd, 800*time.Millisecond); err != nil {
 				return AdapterInfo{}, err
 			}
+		}
+	}
+
+	if err := c.applyTargetAddressing(c.ecuAddr); err != nil {
+		return AdapterInfo{}, err
+	}
+	if c.framing == FramingStnHw {
+		if err := c.sendAtOK("AT FC SM 1", 800*time.Millisecond); err != nil {
+			return AdapterInfo{}, err
 		}
 	}
 
@@ -174,6 +174,34 @@ func (c *StnClient) Initialize() (AdapterInfo, error) {
 		Framing: c.framing.Label(),
 	}
 	return info, nil
+}
+
+func (c *StnClient) applyTargetAddressing(ecuAddr uint8) error {
+	rxID := uint16(0x600) + uint16(ecuAddr)
+	ecuHex := fmt.Sprintf("%02X", ecuAddr)
+	rxHex := fmt.Sprintf("%03X", rxID)
+
+	if c.framing == FramingRawIso {
+		return c.sendAtOK("AT CRA "+rxHex, 800*time.Millisecond)
+	}
+	for _, cmd := range []string{
+		"AT CRA " + rxHex,
+		"AT CEA " + ecuHex,
+		fmt.Sprintf("AT FC SD %s300000", ecuHex),
+	} {
+		if err := c.sendAtOK(cmd, 800*time.Millisecond); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (c *StnClient) SetTargetECU(ecuAddr uint8) error {
+	if err := c.applyTargetAddressing(ecuAddr); err != nil {
+		return err
+	}
+	c.ecuAddr = ecuAddr
+	return nil
 }
 
 func (c *StnClient) ExchangeUDS(request []byte) ([]byte, error) {

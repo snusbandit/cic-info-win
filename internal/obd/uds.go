@@ -7,7 +7,7 @@ import (
 )
 
 func EnsureReadOnlySID(sid uint8) error {
-	if sid == 0x22 || sid == 0x3E {
+	if sid == 0x22 || sid == 0x1A || sid == 0x3E {
 		return nil
 	}
 	return ErrReadOnlyViolation(sid)

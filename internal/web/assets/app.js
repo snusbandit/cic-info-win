@@ -14,6 +14,7 @@
   const refreshPortsBtn = document.getElementById("refreshPortsBtn");
   const baudSelect = document.getElementById("baudSelect");
   const simProfileSelect = document.getElementById("simProfileSelect");
+  const protocolSelect = document.getElementById("protocolSelect");
   const framingSelect = document.getElementById("framingSelect");
   const ecuInput = document.getElementById("ecuInput");
   const scanForm = document.getElementById("scanForm");
@@ -144,9 +145,16 @@
       ? "I-Level era: " + report.firmware.iLevelHint
       : "No I-Level mapping for this SWFL";
 
-    document.getElementById("progDate").textContent = report.svk.programmingDate || "Unavailable";
-    document.getElementById("svkMeta").textContent =
-      `SVK v${report.svk.svkVersion} • progDepChecked=${report.svk.progDepChecked} • ${report.svk.declaredCount} entries`;
+    const isKwp = report.protocol === "kwp2000" && report.eSeries;
+    const svkCard = document.getElementById("svkCard");
+    const eSeriesCard = document.getElementById("eSeriesCard");
+
+    document.getElementById("progDate").textContent = isKwp
+      ? report.eSeries.programmingDate || "Unavailable"
+      : report.svk.programmingDate || "Unavailable";
+    document.getElementById("svkMeta").textContent = isKwp
+      ? `KWP2000 • CI ${report.eSeries.primaryCodingIndex || "?"} • ${report.eSeries.modules.length} module(s)`
+      : `UDS SVK v${report.svk.svkVersion} • progDepChecked=${report.svk.progDepChecked} • ${report.svk.declaredCount} entries`;
 
     const stiPart = report.adapter.sti ? `${report.adapter.sti}` : `${report.adapter.ati} (non-STN)`;
     document.getElementById("adapterInfo").textContent = `${stiPart} (${report.connection})`;
@@ -176,51 +184,93 @@
       didList.appendChild(box);
     }
 
-    const unmappedPill = document.getElementById("unmappedPill");
-    unmappedPill.textContent =
-      report.firmware.unmappedCount === 0
-        ? "All SGBM entries mapped"
-        : `${report.firmware.unmappedCount} unmapped SGBM entries (raw IDs shown)`;
+    if (isKwp) {
+      svkCard.classList.add("hidden");
+      eSeriesCard.classList.remove("hidden");
+      document.getElementById("eSeriesPill").textContent =
+        `CI ${report.eSeries.primaryCodingIndex || "?"}` +
+        (report.eSeries.primaryZbNumber ? ` • ZB ${report.eSeries.primaryZbNumber}` : "");
 
-    const tbody = document.getElementById("svkTableBody");
-    while (tbody.firstChild) {
-      tbody.removeChild(tbody.firstChild);
-    }
+      const eBody = document.getElementById("eSeriesTableBody");
+      while (eBody.firstChild) {
+        eBody.removeChild(eBody.firstChild);
+      }
+      for (const mod of report.eSeries.modules) {
+        const tr = document.createElement("tr");
+        const id = mod.ident || {};
+        const aif = mod.aif || {};
+        const versions = [id.mcvVersion, id.fsvVersion, id.osvVersion].filter(Boolean).join(" / ") || "—";
+        const note = mod.zbMapped
+          ? `${mod.zbLabel}${mod.zbNotes ? " — " + mod.zbNotes : ""}`
+          : "Raw IDENT/AIF";
 
-    for (const entry of report.firmware.entries) {
-      const tr = document.createElement("tr");
+        const cells = [
+          [mod.ecuAddress, "mono"],
+          [mod.role, ""],
+          [id.codingIndexHex || "—", "mono"],
+          [aif.zbNumber || "—", "mono"],
+          [id.bmwPartNumber || "—", "mono"],
+          [aif.programmingDate || id.manufacturingDate || "—", "mono"],
+          [versions, "mono"],
+          [note, mod.zbMapped ? "tag-mapped" : "tag-unmapped"],
+        ];
+        for (const [text, cls] of cells) {
+          const td = document.createElement("td");
+          if (cls) td.className = cls;
+          td.textContent = text;
+          tr.appendChild(td);
+        }
+        eBody.appendChild(tr);
+      }
+    } else {
+      eSeriesCard.classList.add("hidden");
+      svkCard.classList.remove("hidden");
+      const unmappedPill = document.getElementById("unmappedPill");
+      unmappedPill.textContent =
+        report.firmware.unmappedCount === 0
+          ? "All SGBM entries mapped"
+          : `${report.firmware.unmappedCount} unmapped SGBM entries (raw IDs shown)`;
 
-      const tdClass = document.createElement("td");
-      tdClass.className = "mono";
-      tdClass.textContent = entry.class;
-
-      const tdId = document.createElement("td");
-      tdId.className = "mono";
-      tdId.textContent = entry.id;
-
-      const tdVer = document.createElement("td");
-      tdVer.className = "mono";
-      tdVer.textContent = entry.version;
-
-      const tdFull = document.createElement("td");
-      tdFull.className = "mono";
-      tdFull.textContent = entry.formattedId;
-
-      const tdMatch = document.createElement("td");
-      if (entry.mapped) {
-        tdMatch.className = "tag-mapped";
-        tdMatch.textContent = entry.notes ? `${entry.label} — ${entry.notes}` : entry.label;
-      } else {
-        tdMatch.className = "tag-unmapped";
-        tdMatch.textContent = `[Unmapped] ${entry.role}`;
+      const tbody = document.getElementById("svkTableBody");
+      while (tbody.firstChild) {
+        tbody.removeChild(tbody.firstChild);
       }
 
-      tr.appendChild(tdClass);
-      tr.appendChild(tdId);
-      tr.appendChild(tdVer);
-      tr.appendChild(tdFull);
-      tr.appendChild(tdMatch);
-      tbody.appendChild(tr);
+      for (const entry of report.firmware.entries) {
+        const tr = document.createElement("tr");
+
+        const tdClass = document.createElement("td");
+        tdClass.className = "mono";
+        tdClass.textContent = entry.class;
+
+        const tdId = document.createElement("td");
+        tdId.className = "mono";
+        tdId.textContent = entry.id;
+
+        const tdVer = document.createElement("td");
+        tdVer.className = "mono";
+        tdVer.textContent = entry.version;
+
+        const tdFull = document.createElement("td");
+        tdFull.className = "mono";
+        tdFull.textContent = entry.formattedId;
+
+        const tdMatch = document.createElement("td");
+        if (entry.mapped) {
+          tdMatch.className = "tag-mapped";
+          tdMatch.textContent = entry.notes ? `${entry.label} — ${entry.notes}` : entry.label;
+        } else {
+          tdMatch.className = "tag-unmapped";
+          tdMatch.textContent = `[Unmapped] ${entry.role}`;
+        }
+
+        tr.appendChild(tdClass);
+        tr.appendChild(tdId);
+        tr.appendChild(tdVer);
+        tr.appendChild(tdFull);
+        tr.appendChild(tdMatch);
+        tbody.appendChild(tr);
+      }
     }
 
     renderTrace(report.trace || []);
@@ -236,6 +286,7 @@
     try {
       const payload = {
         mode: scanMode,
+        protocol: protocolSelect.value,
         simProfile: simProfileSelect.value,
         port: portSelect.value,
         baud: Number(baudSelect.value) || 0,
@@ -288,15 +339,23 @@
 
   copySummaryBtn.addEventListener("click", async () => {
     if (!lastReport) return;
+    const isKwp = lastReport.protocol === "kwp2000" && lastReport.eSeries;
+    const detailLines = isKwp
+      ? lastReport.eSeries.modules.map((m) => {
+          const ci = m.ident ? m.ident.codingIndexHex : "?";
+          const zb = m.aif && m.aif.zbNumber ? m.aif.zbNumber : "—";
+          return `${m.ecuAddress} (${m.role})  CI=${ci}  ZB=${zb}  ${m.zbMapped ? m.zbLabel : "Raw IDENT/AIF"}`;
+        })
+      : lastReport.firmware.entries.map((e) => `${e.formattedId}  ${e.mapped ? e.label : "[Unmapped] " + e.role}`);
     const lines = [
-      `BMW F-series CIC Report (${lastReport.connection})`,
+      `BMW CIC Report (${lastReport.connection}, ${lastReport.protocol.toUpperCase()})`,
       `Head Unit: ${lastReport.firmware.headUnitVariant}`,
       `Firmware Level: ${lastReport.firmware.firmwareLevel}`,
       `CarPlay Readiness: ${lastReport.firmware.carPlay.badge} — ${lastReport.firmware.carPlay.headline}`,
-      `Programming Date: ${lastReport.svk.programmingDate || "Unavailable"}`,
+      `Programming Date: ${(isKwp ? lastReport.eSeries.programmingDate : lastReport.svk.programmingDate) || "Unavailable"}`,
       `VIN: ${lastReport.dids.vin || "Unavailable"}`,
       "",
-      ...lastReport.firmware.entries.map((e) => `${e.formattedId}  ${e.mapped ? e.label : "[Unmapped] " + e.role}`),
+      ...detailLines,
     ];
     try {
       await navigator.clipboard.writeText(lines.join("\n"));

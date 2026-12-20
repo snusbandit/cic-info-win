@@ -48,8 +48,14 @@ func TestReadOnlyBlocksWriteServices(t *testing.T) {
 	if err := EnsureReadOnlySID(0x22); err != nil {
 		t.Fatal(err)
 	}
+	if err := EnsureReadOnlySID(0x1A); err != nil {
+		t.Fatal(err)
+	}
 	if err := EnsureReadOnlySID(0x3E); err != nil {
 		t.Fatal(err)
+	}
+	if err := EnsureReadOnlySID(0x3B); err == nil {
+		t.Fatal("expected KWP write service 0x3B to be blocked")
 	}
 }
 
@@ -318,5 +324,74 @@ func TestSupplierSVKSummaryDecoded(t *testing.T) {
 	}
 	if !strings.Contains(snap.SvkSupplierSummary, "2011-06-07") || !strings.Contains(snap.SvkSupplierSummary, "1 entries") {
 		t.Fatalf("unexpected SvkSupplierSummary: %q", snap.SvkSupplierSummary)
+	}
+}
+
+func TestParseKwpIdentAndAif(t *testing.T) {
+	identRaw := buildSimIdent("9283418", 0x1A, [3]byte{0x20, 0x08, 0x12}, 0x08, [3]byte{0, 12, 6}, [3]byte{2, 6, 4}, [3]byte{3, 3, 0})
+	ident, err := ParseKwpIdent(identRaw)
+	if err != nil {
+		t.Fatalf("ParseKwpIdent failed: %v", err)
+	}
+	if ident.BmwPartNumber != "9283418" || ident.CodingIndexHex != "C1A" || ident.ManufacturingDate != "2012-08-20" || ident.FsvVersion != "2.6.4" {
+		t.Fatalf("unexpected KWP IDENT: %+v", ident)
+	}
+
+	aifRaw := buildSimAif("A123456", [4]byte{0x20, 0x12, 0x08, 0x20}, [4]byte{0x09, 0x28, 0x34, 0x18}, "BMW")
+	aif, err := ParseKwpAif(aifRaw)
+	if err != nil {
+		t.Fatalf("ParseKwpAif failed: %v", err)
+	}
+	if aif.ShortVin != "A123456" || aif.ProgrammingDate != "2012-08-20" || aif.ZbNumber != "9283418" || aif.DealerCode != "BMW" {
+		t.Fatalf("unexpected KWP AIF: %+v", aif)
+	}
+}
+
+func TestESeriesAutoFallbackParity(t *testing.T) {
+	cases := []struct {
+		profile     string
+		wantCarPlay string
+		wantCI      string
+		wantModules int
+		wantZB      string
+	}{
+		{SimE90CicC1A, "ready_c1a", "C1A", 3, "9283418"},
+		{SimE90CicC13, "ready_c13", "C13", 1, "9273158"},
+		{SimE60CicC08, "too_old", "C08", 1, "9185555"},
+	}
+
+	for _, tc := range cases {
+		hw, _, err := RunScan(ScanOptions{
+			Mode:       "sim",
+			Protocol:   "auto",
+			SimProfile: tc.profile,
+			EcuHex:     "63",
+			RawIsoTp:   false,
+		})
+		if err != nil {
+			t.Fatalf("%s hw failed: %v", tc.profile, err)
+		}
+		raw, _, err := RunScan(ScanOptions{
+			Mode:       "sim",
+			Protocol:   "auto",
+			SimProfile: tc.profile,
+			EcuHex:     "63",
+			RawIsoTp:   true,
+		})
+		if err != nil {
+			t.Fatalf("%s raw failed: %v", tc.profile, err)
+		}
+		if hw.Protocol != "kwp2000" || raw.Protocol != "kwp2000" {
+			t.Fatalf("%s expected kwp2000 fallback, got hw=%s raw=%s", tc.profile, hw.Protocol, raw.Protocol)
+		}
+		if !reflect.DeepEqual(hw.ESeries, raw.ESeries) {
+			t.Fatalf("%s hw vs raw E-series mismatch", tc.profile)
+		}
+		if hw.Firmware.CarPlay.Status != tc.wantCarPlay {
+			t.Fatalf("%s CarPlay got %q want %q", tc.profile, hw.Firmware.CarPlay.Status, tc.wantCarPlay)
+		}
+		if hw.ESeries.PrimaryCodingIndex != tc.wantCI || hw.ESeries.PrimaryZbNumber != tc.wantZB || len(hw.ESeries.Modules) != tc.wantModules {
+			t.Fatalf("%s unexpected E-series report: %+v", tc.profile, hw.ESeries)
+		}
 	}
 }

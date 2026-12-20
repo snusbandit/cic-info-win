@@ -12,6 +12,9 @@ const (
 	SimF10CicMid   = "f10-cic-mid"
 	SimF10CicEarly = "f10-cic-early"
 	SimF30Champ2   = "f30-champ2"
+	SimE90CicC1A   = "e90-cic-c1a"
+	SimE90CicC13   = "e90-cic-c13"
+	SimE60CicC08   = "e60-cic-c08"
 	SimAsleep      = "asleep"
 )
 
@@ -36,7 +39,8 @@ type SimTransport struct {
 
 func NewSimTransport(profile string) (*SimTransport, error) {
 	switch profile {
-	case SimF10CicLate, SimF10CicMid, SimF10CicEarly, SimF30Champ2, SimAsleep:
+	case SimF10CicLate, SimF10CicMid, SimF10CicEarly, SimF30Champ2,
+		SimE90CicC1A, SimE90CicC13, SimE60CicC08, SimAsleep:
 		return &SimTransport{
 			profile: profile,
 			caf:     true,
@@ -172,6 +176,19 @@ func (s *SimTransport) handleAT(cmd string) string {
 	}
 }
 
+func (s *SimTransport) activeEcuAddr() uint8 {
+	if s.ceaSet {
+		return s.cea
+	}
+	if len(s.cra) == 3 && strings.HasPrefix(strings.ToUpper(s.cra), "6") {
+		var v uint16
+		if _, err := fmt.Sscanf(s.cra, "%x", &v); err == nil {
+			return uint8(v - 0x600)
+		}
+	}
+	return 0x63
+}
+
 func (s *SimTransport) handleUdsTX(line string) {
 	var clean strings.Builder
 	for _, r := range strings.TrimSpace(line) {
@@ -186,19 +203,22 @@ func (s *SimTransport) handleUdsTX(line string) {
 	}
 
 	if s.caf {
-		if s.sh != "6F1" || s.cra != "663" || !s.ceaSet || s.cea != 0x63 || s.fcSm != 1 || s.fcSd != "63300000" {
+		ecu := s.activeEcuAddr()
+		expectedCra := fmt.Sprintf("%03X", 0x600+uint16(ecu))
+		expectedFc := fmt.Sprintf("%02X300000", ecu)
+		if s.sh != "6F1" || s.cra != expectedCra || !s.ceaSet || s.fcSm != 1 || s.fcSd != expectedFc {
 			s.outQueue = append(s.outQueue, "CAN ERROR")
 			return
 		}
 		if s.profile == SimF10CicEarly && len(raw) == 3 && raw[0] == 0x22 && raw[1] == 0xF1 && raw[2] == 0x01 && !s.earlyPendingSent {
 			s.earlyPendingSent = true
 			s.outQueue = append(s.outQueue, "7F2278")
-			if full, ok := s.handleUdsPayload(raw); ok {
+			if full, ok := s.handleDiagPayload(ecu, raw); ok {
 				s.outQueue = append(s.outQueue, formatHwIsoTp(full))
 			}
 			return
 		}
-		if resp, ok := s.handleUdsPayload(raw); ok {
+		if resp, ok := s.handleDiagPayload(ecu, raw); ok {
 			s.outQueue = append(s.outQueue, formatHwIsoTp(resp))
 		} else {
 			s.outQueue = append(s.outQueue, "NO DATA")
@@ -207,11 +227,14 @@ func (s *SimTransport) handleUdsTX(line string) {
 	}
 
 	// Raw ISO-TP mode
-	if !s.headers || !s.spaces || !s.dlc || s.ceaSet || s.sh != "6F1" || s.cra != "663" {
+	ecu := s.activeEcuAddr()
+	expectedCra := fmt.Sprintf("%03X", 0x600+uint16(ecu))
+	rxID := uint16(0x600) + uint16(ecu)
+	if !s.headers || !s.spaces || !s.dlc || s.ceaSet || s.sh != "6F1" || s.cra != expectedCra {
 		s.outQueue = append(s.outQueue, "CAN ERROR")
 		return
 	}
-	if len(raw) < 2 || raw[0] != 0x63 {
+	if len(raw) < 2 || raw[0] != ecu {
 		s.outQueue = append(s.outQueue, "NO DATA")
 		return
 	}
@@ -224,7 +247,7 @@ func (s *SimTransport) handleUdsTX(line string) {
 			frame[1] = 0x20 | (s.nextCfSn & 0x0F)
 			s.nextCfSn = (s.nextCfSn + 1) & 0x0F
 			copy(frame[2:], chunk)
-			lines = append(lines, formatRawCanLine(frame))
+			lines = append(lines, formatRawCanLineForID(rxID, frame))
 		}
 		s.pendingCfChunks = nil
 		s.outQueue = append(s.outQueue, strings.Join(lines, "\n"))
@@ -244,30 +267,129 @@ func (s *SimTransport) handleUdsTX(line string) {
 	if s.profile == SimF10CicEarly && len(udsReq) == 3 && udsReq[0] == 0x22 && udsReq[1] == 0xF1 && udsReq[2] == 0x01 && !s.earlyPendingSent {
 		s.earlyPendingSent = true
 		frame78 := [8]byte{0xF1, 0x03, 0x7F, 0x22, 0x78}
-		s.outQueue = append(s.outQueue, formatRawCanLine(frame78))
-		if full, ok := s.handleUdsPayload(udsReq); ok {
-			s.outQueue = append(s.outQueue, s.queueRawResponse(full))
+		s.outQueue = append(s.outQueue, formatRawCanLineForID(rxID, frame78))
+		if full, ok := s.handleDiagPayload(ecu, udsReq); ok {
+			s.outQueue = append(s.outQueue, s.queueRawResponse(rxID, full))
 		}
 		return
 	}
 
-	if resp, ok := s.handleUdsPayload(udsReq); ok {
-		s.outQueue = append(s.outQueue, s.queueRawResponse(resp))
+	if resp, ok := s.handleDiagPayload(ecu, udsReq); ok {
+		s.outQueue = append(s.outQueue, s.queueRawResponse(rxID, resp))
 	} else {
 		s.outQueue = append(s.outQueue, "NO DATA")
 	}
 }
 
-func (s *SimTransport) handleUdsPayload(req []byte) ([]byte, bool) {
+func buildSimIdent(partNo string, ci uint8, ddmmyy [3]byte, hwVer uint8, mcv, fsv, osv [3]byte) []byte {
+	out := make([]byte, 25)
+	copy(out[0:7], []byte(partNo))
+	out[7] = ci
+	out[8] = 0x00
+	out[9] = 0x10
+	out[10] = 0x01
+	out[11] = ddmmyy[0]
+	out[12] = ddmmyy[1]
+	out[13] = ddmmyy[2]
+	out[14] = 0x20 // Harman/Becker
+	out[15] = hwVer
+	copy(out[16:19], mcv[:])
+	copy(out[19:22], fsv[:])
+	copy(out[22:25], osv[:])
+	return out
+}
+
+func buildSimAif(shortVin string, yyyymmdd [4]byte, zbBCD [4]byte, dealer string) []byte {
+	out := make([]byte, 18)
+	copy(out[0:7], []byte(shortVin))
+	copy(out[7:11], yyyymmdd[:])
+	copy(out[11:15], zbBCD[:])
+	copy(out[15:18], []byte(dealer))
+	return out
+}
+
+func (s *SimTransport) handleDiagPayload(ecu uint8, req []byte) ([]byte, bool) {
 	if s.profile == SimAsleep {
 		return nil, false
 	}
-	if len(req) < 3 || req[0] != 0x22 {
-		sid := uint8(0)
-		if len(req) > 0 {
-			sid = req[0]
+	if len(req) == 0 {
+		return []byte{0x7F, 0x00, 0x13}, true
+	}
+
+	// E-series profiles reject UDS 22 F1 01 and speak KWP2000 1A xx
+	if s.profile == SimE90CicC1A || s.profile == SimE90CicC13 || s.profile == SimE60CicC08 {
+		if req[0] == 0x22 {
+			if s.profile == SimE60CicC08 {
+				return []byte{0x7F, 0x22, 0x31}, true
+			}
+			return []byte{0x7F, 0x22, 0x11}, true
 		}
-		return []byte{0x7F, sid, 0x11}, true
+		if req[0] != 0x1A || len(req) < 2 {
+			return []byte{0x7F, req[0], 0x11}, true
+		}
+		opt := req[1]
+		switch s.profile {
+		case SimE90CicC1A:
+			if ecu != 0x63 && ecu != 0x62 && ecu != 0xA0 {
+				return nil, false
+			}
+			switch opt {
+			case 0x80:
+				var body []byte
+				if ecu == 0x63 {
+					body = buildSimIdent("9283418", 0x1A, [3]byte{0x20, 0x08, 0x12}, 0x08, [3]byte{0, 12, 6}, [3]byte{2, 6, 4}, [3]byte{3, 3, 0})
+				} else if ecu == 0x62 {
+					body = buildSimIdent("9284327", 0x1A, [3]byte{0x20, 0x08, 0x12}, 0x08, [3]byte{0, 12, 6}, [3]byte{2, 6, 4}, [3]byte{3, 3, 0})
+				} else {
+					body = buildSimIdent("9283420", 0x1A, [3]byte{0x20, 0x08, 0x12}, 0x08, [3]byte{0, 12, 6}, [3]byte{2, 6, 4}, [3]byte{3, 3, 0})
+				}
+				return append([]byte{0x5A, 0x80}, body...), true
+			case 0x86:
+				if ecu == 0x63 {
+					return append([]byte{0x5A, 0x86}, buildSimAif("A123456", [4]byte{0x20, 0x12, 0x08, 0x20}, [4]byte{0x09, 0x28, 0x34, 0x18}, "BMW")...), true
+				}
+				if ecu == 0x62 {
+					return append([]byte{0x5A, 0x86}, buildSimAif("A123456", [4]byte{0x20, 0x12, 0x08, 0x20}, [4]byte{0x09, 0x28, 0x43, 0x27}, "BMW")...), true
+				}
+				return append([]byte{0x5A, 0x86}, buildSimAif("A123456", [4]byte{0x20, 0x12, 0x08, 0x20}, [4]byte{0x09, 0x28, 0x34, 0x20}, "BMW")...), true
+			case 0x90:
+				return append([]byte{0x5A, 0x90}, []byte("WBAPG920X0A123456")...), true
+			default:
+				return []byte{0x7F, 0x1A, 0x31}, true
+			}
+		case SimE90CicC13:
+			if ecu != 0x63 {
+				return nil, false
+			}
+			switch opt {
+			case 0x80:
+				return append([]byte{0x5A, 0x80}, buildSimIdent("9273158", 0x13, [3]byte{0x15, 0x04, 0x11}, 0x06, [3]byte{0, 12, 5}, [3]byte{2, 4, 2}, [3]byte{3, 1, 0})...), true
+			case 0x86:
+				return []byte{0x7F, 0x1A, 0x31}, true
+			case 0x81:
+				return append([]byte{0x5A, 0x81}, buildSimAif("E654321", [4]byte{0x20, 0x11, 0x04, 0x15}, [4]byte{0x09, 0x27, 0x31, 0x58}, "DLR")...), true
+			case 0x90:
+				return append([]byte{0x5A, 0x90}, []byte("WBAPM52000E654321")...), true
+			default:
+				return []byte{0x7F, 0x1A, 0x31}, true
+			}
+		case SimE60CicC08:
+			if ecu != 0x63 {
+				return nil, false
+			}
+			switch opt {
+			case 0x80:
+				return append([]byte{0x5A, 0x80}, buildSimIdent("9185555", 0x08, [3]byte{0x10, 0x02, 0x09}, 0x04, [3]byte{0, 12, 4}, [3]byte{2, 1, 0}, [3]byte{3, 0, 1})...), true
+			case 0x86:
+				return append([]byte{0x5A, 0x86}, buildSimAif("C111222", [4]byte{0x20, 0x09, 0x02, 0x10}, [4]byte{0x09, 0x18, 0x55, 0x55}, "BMW")...), true
+			default:
+				return []byte{0x7F, 0x1A, 0x31}, true
+			}
+		}
+	}
+
+	if len(req) < 3 || req[0] != 0x22 {
+		return []byte{0x7F, req[0], 0x11}, true
 	}
 
 	did := (uint16(req[1]) << 8) | uint16(req[2])
@@ -359,13 +481,13 @@ func (s *SimTransport) handleUdsPayload(req []byte) ([]byte, bool) {
 	return resp, true
 }
 
-func (s *SimTransport) queueRawResponse(resp []byte) string {
+func (s *SimTransport) queueRawResponse(rxID uint16, resp []byte) string {
 	if len(resp) <= 6 {
 		var f [8]byte
 		f[0] = 0xF1
 		f[1] = uint8(len(resp))
 		copy(f[2:], resp)
-		return formatRawCanLine(f)
+		return formatRawCanLineForID(rxID, f)
 	}
 
 	total := len(resp)
@@ -386,7 +508,7 @@ func (s *SimTransport) queueRawResponse(resp []byte) string {
 		s.pendingCfChunks = append(s.pendingCfChunks, chunk)
 	}
 	s.nextCfSn = 1
-	return formatRawCanLine(ff)
+	return formatRawCanLineForID(rxID, ff)
 }
 
 func formatHwIsoTp(resp []byte) string {
@@ -405,10 +527,10 @@ func formatHwIsoTp(resp []byte) string {
 	return strings.Join(lines, "\n")
 }
 
-func formatRawCanLine(b [8]byte) string {
+func formatRawCanLineForID(rxID uint16, b [8]byte) string {
 	parts := make([]string, 8)
 	for i := 0; i < 8; i++ {
 		parts[i] = fmt.Sprintf("%02X", b[i])
 	}
-	return "663 8 " + strings.Join(parts, " ")
+	return fmt.Sprintf("%03X 8 %s", rxID, strings.Join(parts, " "))
 }
