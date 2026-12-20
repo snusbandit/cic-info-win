@@ -18,9 +18,34 @@ type unixSerial struct {
 	file     *os.File
 	portName string
 	baudRate uint32
+	pending  []byte
+}
+
+func ValidatePortName(port string) error {
+	clean := strings.TrimSpace(port)
+	if clean == "" {
+		return fmt.Errorf("serial port cannot be empty")
+	}
+	if strings.HasPrefix(clean, "-") || strings.Contains(clean, "..") {
+		return fmt.Errorf("invalid serial port %q", port)
+	}
+	for _, r := range clean {
+		if r <= 0x20 || r == 0x7F {
+			return fmt.Errorf("invalid control or whitespace character in serial port %q", port)
+		}
+	}
+	if !strings.HasPrefix(clean, "/dev/cu.") &&
+		!strings.HasPrefix(clean, "/dev/ttyUSB") &&
+		!strings.HasPrefix(clean, "/dev/ttyACM") {
+		return fmt.Errorf("unsupported serial port %q (expected /dev/cu.*, /dev/ttyUSB*, or /dev/ttyACM*)", port)
+	}
+	return nil
 }
 
 func OpenSerial(portName string, baud uint32) (ByteTransport, error) {
+	if err := ValidatePortName(portName); err != nil {
+		return nil, err
+	}
 	f, err := os.OpenFile(portName, os.O_RDWR, 0)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", portName, err)
@@ -52,16 +77,38 @@ func (u *unixSerial) WriteAll(data []byte) error {
 func (u *unixSerial) ReadUntilPrompt(timeout time.Duration) (string, error) {
 	deadline := time.Now().Add(timeout)
 	var out bytes.Buffer
-	buf := make([]byte, 256)
 
+	if len(u.pending) > 0 {
+		if idx := bytes.IndexByte(u.pending, '>'); idx >= 0 {
+			for _, b := range u.pending[:idx] {
+				if b != 0 {
+					out.WriteByte(b)
+				}
+			}
+			u.pending = append([]byte(nil), u.pending[idx+1:]...)
+			return out.String(), nil
+		}
+		for _, b := range u.pending {
+			if b != 0 {
+				out.WriteByte(b)
+			}
+		}
+		u.pending = nil
+	}
+
+	buf := make([]byte, 256)
 	for {
 		n, err := u.file.Read(buf)
 		if n > 0 {
-			for _, b := range buf[:n] {
+			chunk := buf[:n]
+			for i, b := range chunk {
 				if b == 0 {
 					continue
 				}
 				if b == '>' {
+					if i+1 < len(chunk) {
+						u.pending = append(u.pending[:0], chunk[i+1:]...)
+					}
 					return out.String(), nil
 				}
 				out.WriteByte(b)
@@ -80,6 +127,7 @@ func (u *unixSerial) ReadUntilPrompt(timeout time.Duration) (string, error) {
 }
 
 func (u *unixSerial) ClearBuffers() error {
+	u.pending = nil
 	return nil
 }
 

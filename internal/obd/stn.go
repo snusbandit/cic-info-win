@@ -34,7 +34,6 @@ type StnClient struct {
 	ecuAddr   uint8
 	framing   FramingMode
 	trace     *[]TraceEntry
-	info      *AdapterInfo
 }
 
 func NewStnClient(tr ByteTransport, ecuAddr uint8, framing FramingMode, trace *[]TraceEntry) *StnClient {
@@ -174,7 +173,6 @@ func (c *StnClient) Initialize() (AdapterInfo, error) {
 		IsStn:   isStn,
 		Framing: c.framing.Label(),
 	}
-	c.info = &info
 	return info, nil
 }
 
@@ -279,10 +277,15 @@ func ParseHwIsoTpResponse(response, command string, ecuAddr uint8) ([]byte, erro
 	if hasIndexed {
 		hasDeclared := false
 		declaredLen := 0
+		expectedIdx := uint8(0)
 		var hexBuf strings.Builder
 
 		for _, line := range dataLines {
-			if _, rest, ok := splitIndexedLine(line); ok {
+			if idx, rest, ok := splitIndexedLine(line); ok {
+				if idx != expectedIdx {
+					return nil, ErrIsoTp(fmt.Sprintf("multi-frame sequence mismatch: expected %X:, got %X:", expectedIdx, idx))
+				}
+				expectedIdx = (expectedIdx + 1) & 0x0F
 				for _, r := range rest {
 					if r != ' ' && r != '\t' {
 						hexBuf.WriteRune(r)

@@ -64,6 +64,28 @@ type windowsSerial struct {
 	handle   syscall.Handle
 	portName string
 	baudRate uint32
+	pending  []byte
+}
+
+func ValidatePortName(port string) error {
+	clean := strings.TrimSpace(port)
+	clean = strings.TrimPrefix(clean, `\\.\`)
+	if len(clean) < 4 || len(clean) > 6 {
+		return fmt.Errorf("invalid Windows COM port %q (expected COM1..COM999)", port)
+	}
+	if !strings.EqualFold(clean[:3], "COM") {
+		return fmt.Errorf("invalid Windows COM port %q (expected COM1..COM999)", port)
+	}
+	digits := clean[3:]
+	if digits[0] < '1' || digits[0] > '9' {
+		return fmt.Errorf("invalid Windows COM port %q (expected COM1..COM999)", port)
+	}
+	for i := 0; i < len(digits); i++ {
+		if digits[i] < '0' || digits[i] > '9' {
+			return fmt.Errorf("invalid Windows COM port %q (expected COM1..COM999)", port)
+		}
+	}
+	return nil
 }
 
 func OpenSerial(portName string, baud uint32) (ByteTransport, error) {
@@ -71,11 +93,12 @@ func OpenSerial(portName string, baud uint32) (ByteTransport, error) {
 		return nil, fmt.Errorf("internal error: winDCB size %d != 28", unsafe.Sizeof(winDCB{}))
 	}
 
-	cleanPort := strings.TrimSpace(portName)
-	devicePath := cleanPort
-	if !strings.HasPrefix(devicePath, `\\.\`) {
-		devicePath = `\\.\` + cleanPort
+	if err := ValidatePortName(portName); err != nil {
+		return nil, err
 	}
+
+	cleanPort := strings.ToUpper(strings.TrimPrefix(strings.TrimSpace(portName), `\\.\`))
+	devicePath := `\\.\` + cleanPort
 
 	p, err := syscall.UTF16PtrFromString(devicePath)
 	if err != nil {
@@ -164,8 +187,26 @@ func (w *windowsSerial) WriteAll(data []byte) error {
 func (w *windowsSerial) ReadUntilPrompt(timeout time.Duration) (string, error) {
 	deadline := time.Now().Add(timeout)
 	var out bytes.Buffer
-	buf := make([]byte, 256)
 
+	if len(w.pending) > 0 {
+		if idx := bytes.IndexByte(w.pending, '>'); idx >= 0 {
+			for _, b := range w.pending[:idx] {
+				if b != 0 {
+					out.WriteByte(b)
+				}
+			}
+			w.pending = append([]byte(nil), w.pending[idx+1:]...)
+			return out.String(), nil
+		}
+		for _, b := range w.pending {
+			if b != 0 {
+				out.WriteByte(b)
+			}
+		}
+		w.pending = nil
+	}
+
+	buf := make([]byte, 256)
 	for {
 		var n uint32
 		err := syscall.ReadFile(w.handle, buf, &n, nil)
@@ -173,11 +214,15 @@ func (w *windowsSerial) ReadUntilPrompt(timeout time.Duration) (string, error) {
 			return "", fmt.Errorf("ReadFile(%s): %w", w.portName, err)
 		}
 		if n > 0 {
-			for _, b := range buf[:n] {
+			chunk := buf[:n]
+			for i, b := range chunk {
 				if b == 0 {
 					continue
 				}
 				if b == '>' {
+					if i+1 < len(chunk) {
+						w.pending = append(w.pending[:0], chunk[i+1:]...)
+					}
 					return out.String(), nil
 				}
 				out.WriteByte(b)
@@ -190,6 +235,7 @@ func (w *windowsSerial) ReadUntilPrompt(timeout time.Duration) (string, error) {
 }
 
 func (w *windowsSerial) ClearBuffers() error {
+	w.pending = nil
 	r1, _, callErr := procPurgeComm.Call(uintptr(w.handle), purgeTxAbort|purgeRxAbort|purgeTxClear|purgeRxClear)
 	if r1 == 0 {
 		return fmt.Errorf("PurgeComm: %w", callErr)
@@ -371,7 +417,11 @@ func readFtdiHints() map[string]ftdiHint {
 			if label == "" {
 				label = portName + " (FTDI USB Serial)"
 			}
-			hints[strings.ToUpper(strings.TrimSpace(portName))] = ftdiHint{
+			key := strings.ToUpper(strings.TrimSpace(portName))
+			if prev, exists := hints[key]; exists && prev.isObdLink && !isObd {
+				continue
+			}
+			hints[key] = ftdiHint{
 				friendly:  label,
 				isFtdi:    isVid0403,
 				isObdLink: isObd,

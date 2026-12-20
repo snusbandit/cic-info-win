@@ -14,6 +14,7 @@ type CicError struct {
 	Code    string
 	Message string
 	Hint    string
+	NRC     uint8
 	Cause   error
 }
 
@@ -76,6 +77,7 @@ func ErrUdsNegative(sid, nrc uint8, desc string) *CicError {
 	return &CicError{
 		Code:    "UDS_NRC",
 		Message: fmt.Sprintf("UDS negative response for SID 0x%02X: NRC 0x%02X (%s)", sid, nrc, desc),
+		NRC:     nrc,
 	}
 }
 

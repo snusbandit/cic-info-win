@@ -143,9 +143,14 @@ func exchangeRawIsoTp(client *StnClient, request []byte) ([]byte, error) {
 				if len(matching) > 1 {
 					return reassembleRawFrames(matching[1:], ecuAddr, client)
 				}
-				rawResp, err = client.readFollowUp(2500 * time.Millisecond)
-				if err != nil {
-					return nil, err
+				nextResp, followErr := client.readFollowUp(2500 * time.Millisecond)
+				if followErr == nil && strings.TrimSpace(nextResp) != "" {
+					rawResp = nextResp
+				} else {
+					rawResp, err = client.SendAT(reqHex, 2500*time.Millisecond)
+					if err != nil {
+						return nil, err
+					}
 				}
 				continue
 			}
@@ -210,17 +215,26 @@ func reassembleRawFrames(initial []RawCanFrame, ecuAddr uint8, client *StnClient
 		if err != nil {
 			return nil, err
 		}
-		cfFrames, err := ParseRawCanLines(cfResp, ecuAddr)
-		if err != nil {
-			return nil, err
-		}
-		for _, f := range cfFrames {
-			if f.ID == expectedRxID && len(f.Data) >= 3 && f.Data[0] == 0xF1 {
-				if err := consumeCF(f, &expectedSN, &payload); err != nil {
-					return nil, err
-				}
-				if len(payload) >= totalLen {
+		for follow := 0; follow <= 3 && len(payload) < totalLen; follow++ {
+			if follow > 0 {
+				var fErr error
+				cfResp, fErr = client.readFollowUp(1000 * time.Millisecond)
+				if fErr != nil || strings.TrimSpace(cfResp) == "" {
 					break
+				}
+			}
+			cfFrames, err := ParseRawCanLines(cfResp, ecuAddr)
+			if err != nil {
+				return nil, err
+			}
+			for _, f := range cfFrames {
+				if f.ID == expectedRxID && len(f.Data) >= 3 && f.Data[0] == 0xF1 {
+					if err := consumeCF(f, &expectedSN, &payload); err != nil {
+						return nil, err
+					}
+					if len(payload) >= totalLen {
+						break
+					}
 				}
 			}
 		}

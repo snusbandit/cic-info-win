@@ -55,8 +55,12 @@ func AutoConnect(
 ) (ByteTransport, DiscoveredAdapter, error) {
 	var candidates []PortInfo
 	if strings.TrimSpace(portOverride) != "" {
+		cleanPort := strings.TrimSpace(portOverride)
+		if err := ValidatePortName(cleanPort); err != nil {
+			return nil, DiscoveredAdapter{}, err
+		}
 		candidates = []PortInfo{{
-			Name:     strings.TrimSpace(portOverride),
+			Name:     cleanPort,
 			Priority: 0,
 		}}
 	} else {

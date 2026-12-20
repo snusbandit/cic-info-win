@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"strconv"
 	"strings"
 )
 
@@ -23,6 +24,7 @@ type HeadUnitRule struct {
 	Class   string `json:"class"`
 	ID      string `json:"id"`
 	Variant string `json:"variant"`
+	Source  string `json:"source,omitempty"`
 	Notes   string `json:"notes"`
 }
 
@@ -35,6 +37,7 @@ type FirmwareRule struct {
 	Level       string `json:"level"`
 	ILevelHint  string `json:"i_level_hint,omitempty"`
 	CarPlayTier string `json:"carplay_tier,omitempty"`
+	Source      string `json:"source,omitempty"`
 	Notes       string `json:"notes,omitempty"`
 }
 
@@ -217,18 +220,18 @@ func assessCarPlay(huVariant, tier, progDate string) CarPlayAssessment {
 	case "c1a":
 		return CarPlayAssessment{
 			Status:   "ready_c1a",
-			Badge:    "CARPLAY READY (C1A ERA)",
-			Headline: "C1A-era HU_CIC — compatible with cic_cpl DSP image 2363004",
-			Details:  "Your head unit is on the late C1A-equivalent firmware branch with BMW Apps (A4A / TerminalUI) support and the 2363004 DM642 image.",
-			NextStep: "Ensure A4A, A4A REMOTE_APPS, TERMINAL_UI, CONNECTED_DRIVE, and REMOTE_HMI are coded aktiv (plus SVS if Combox is fitted), then install cic_cpl.",
+			Badge:    "LIKELY READY (C1A ERA)",
+			Headline: "C1A-era HU_CIC — likely compatible with cic_cpl DSP image 2363004",
+			Details:  "Your head unit appears to be on the late C1A-equivalent firmware branch with BMW Apps (A4A / TerminalUI) support. UDS alone cannot read dvd_dm642.bin; cic_cpl's dspload verifies the exact DSP image before touching flash.",
+			NextStep: "Ensure A4A, A4A REMOTE_APPS, TERMINAL_UI, CONNECTED_DRIVE, and REMOTE_HMI are coded aktiv (plus SVS if Combox is fitted), then test cic_cpl and inspect CICINFO.TXT.",
 		}
 	case "c13":
 		return CarPlayAssessment{
 			Status:   "ready_c13",
-			Badge:    "CARPLAY READY (C13 ERA)",
-			Headline: "C13-era HU_CIC — compatible with cic_cpl DSP image 2356132-20100420",
-			Details:  "Your head unit is on the mid-lifecycle C13/C16 firmware branch that introduced the BMW Apps PluginApp host.",
-			NextStep: "Verify A4A / TERMINAL_UI / REMOTE_HMI coding. If dspload reports an unknown HmiMain profile on install, update to C1A or submit CICINFO/HmiMain.",
+			Badge:    "LIKELY READY (C13 ERA)",
+			Headline: "C13/C16-era HU_CIC — likely compatible with cic_cpl DSP image 2356132-20100420",
+			Details:  "Your head unit is on the mid-lifecycle C13/C16 firmware branch that introduced the BMW Apps PluginApp host. UDS alone cannot verify dvd_dm642.bin; dspload checks it safely before modifying flash.",
+			NextStep: "Verify A4A / TERMINAL_UI / REMOTE_HMI coding. If dspload rejects the DSP image or HmiMain profile, update to C1A or share CICINFO.TXT / CICINFO/HmiMain.",
 		}
 	case "pre_c13":
 		return CarPlayAssessment{
@@ -307,7 +310,7 @@ type ScanOptions struct {
 	Baud       uint32 `json:"baud"`
 	EcuHex     string `json:"ecuHex"`
 	RawIsoTp   bool   `json:"rawIsoTp"`
-	DbOverride string `json:"dbOverride,omitempty"`
+	DbOverride string `json:"-"` // CLI-only; never accepted from HTTP body
 }
 
 func ParseEcuHex(s string) (uint8, error) {
@@ -317,9 +320,11 @@ func ParseEcuHex(s string) (uint8, error) {
 	}
 	clean = strings.TrimPrefix(clean, "0x")
 	clean = strings.TrimPrefix(clean, "0X")
-	var v uint64
-	_, err := fmt.Sscanf(clean, "%x", &v)
-	if err != nil || v > 0xFF {
+	if !isAllHex(clean) {
+		return 0, fmt.Errorf("invalid hex ECU address %q", s)
+	}
+	v, err := strconv.ParseUint(clean, 16, 8)
+	if err != nil {
 		return 0, fmt.Errorf("invalid hex ECU address %q", s)
 	}
 	return uint8(v), nil
@@ -361,7 +366,9 @@ func RunScan(opts ScanOptions) (InspectionReport, []TraceEntry, error) {
 		if err != nil {
 			return InspectionReport{}, trace, err
 		}
-		_ = discovered
+		if discovered.FriendlyName != "" {
+			addTrace(&trace, "INFO", "Adapter device: "+discovered.FriendlyName)
+		}
 	}
 	defer tr.Close()
 

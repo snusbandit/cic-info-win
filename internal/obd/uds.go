@@ -59,13 +59,14 @@ func DecodeNRC(nrc uint8) string {
 }
 
 type CicDidSnapshot struct {
-	SvkRaw            []byte `json:"-"`
-	SvkSupplierHex    string `json:"svkSupplierHex,omitempty"`
-	Vin               string `json:"vin,omitempty"`
-	EcuSerial         string `json:"ecuSerial,omitempty"`
-	ManufacturingDate string `json:"manufacturingDate,omitempty"`
-	SparePartNumber   string `json:"sparePartNumber,omitempty"`
-	SystemSupplier    string `json:"systemSupplier,omitempty"`
+	SvkRaw             []byte `json:"-"`
+	SvkSupplierHex     string `json:"svkSupplierHex,omitempty"`
+	SvkSupplierSummary string `json:"svkSupplierSummary,omitempty"`
+	Vin                string `json:"vin,omitempty"`
+	EcuSerial          string `json:"ecuSerial,omitempty"`
+	ManufacturingDate  string `json:"manufacturingDate,omitempty"`
+	SparePartNumber    string `json:"sparePartNumber,omitempty"`
+	SystemSupplier     string `json:"systemSupplier,omitempty"`
 }
 
 type UdsClient struct {
@@ -112,8 +113,10 @@ func (u *UdsClient) ReadDIDOptional(did uint16) ([]byte, bool, error) {
 		return data, true, nil
 	}
 	if cicErr, ok := err.(*CicError); ok && cicErr.Code == "UDS_NRC" {
-		// Expected when optional DID is unsupported on a specific head unit
-		return nil, false, nil
+		switch cicErr.NRC {
+		case 0x31, 0x11, 0x12, 0x22:
+			return nil, false, nil
+		}
 	}
 	return nil, false, err
 }
@@ -130,6 +133,13 @@ func (u *UdsClient) QueryCicSnapshot() (CicDidSnapshot, error) {
 		return CicDidSnapshot{}, err
 	} else if ok {
 		snap.SvkSupplierHex = strings.ToUpper(hex.EncodeToString(d))
+		if sup, err := ParseSVK(d); err == nil {
+			if sup.ProgrammingDate != "" {
+				snap.SvkSupplierSummary = fmt.Sprintf("Factory SVK v%d • %s • %d entries", sup.SvkVersion, sup.ProgrammingDate, sup.DeclaredCount)
+			} else {
+				snap.SvkSupplierSummary = fmt.Sprintf("Factory SVK v%d • %d entries", sup.SvkVersion, sup.DeclaredCount)
+			}
+		}
 	}
 
 	if d, ok, err := u.ReadDIDOptional(0xF190); err != nil {

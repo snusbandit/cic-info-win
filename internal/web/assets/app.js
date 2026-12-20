@@ -1,7 +1,9 @@
 (() => {
-  let sessionToken = "";
+  const tokenMeta = document.querySelector('meta[name="cic-session-token"]');
+  const sessionToken = tokenMeta ? tokenMeta.getAttribute("content") || "" : "";
   let scanMode = "live";
   let lastReport = null;
+  let heartbeatTimer = null;
 
   const modeLiveBtn = document.getElementById("modeLiveBtn");
   const modeSimBtn = document.getElementById("modeSimBtn");
@@ -54,10 +56,16 @@
       .join("\n");
   }
 
-  async function loadHealth() {
-    const res = await fetch("/api/health");
-    const data = await res.json();
-    sessionToken = data.token || "";
+  async function sendHeartbeat() {
+    if (!sessionToken) return;
+    try {
+      await fetch("/api/heartbeat", {
+        method: "POST",
+        headers: { "X-Session-Token": sessionToken },
+      });
+    } catch {
+      // Ignore transient errors while server shuts down
+    }
   }
 
   async function refreshPorts() {
@@ -154,7 +162,7 @@
       ["Serial (F18C)", report.dids.ecuSerial],
       ["Mfg Date (F18B)", report.dids.manufacturingDate],
       ["Supplier (F18A)", report.dids.systemSupplier],
-      ["SVK Supplier (F102)", report.dids.svkSupplierHex],
+      ["SVK Supplier (F102)", report.dids.svkSupplierSummary || report.dids.svkSupplierHex],
     ];
     for (const [label, val] of didPairs) {
       const box = document.createElement("div");
@@ -220,20 +228,18 @@
 
   scanForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    const ecuClean = (ecuInput.value.trim() || "63").replace(/^0x/i, "").toUpperCase();
     clearStatus();
     scanBtn.disabled = true;
-    scanBtn.textContent = "Reading ECU 0x63...";
+    scanBtn.textContent = `Reading ECU 0x${ecuClean}...`;
 
     try {
-      if (!sessionToken) {
-        await loadHealth();
-      }
       const payload = {
         mode: scanMode,
         simProfile: simProfileSelect.value,
         port: portSelect.value,
         baud: Number(baudSelect.value) || 0,
-        ecuHex: ecuInput.value.trim() || "63",
+        ecuHex: ecuClean,
         rawIsoTp: framingSelect.value === "raw",
       };
 
@@ -267,7 +273,8 @@
 
   downloadJsonBtn.addEventListener("click", () => {
     if (!lastReport) return;
-    const tag = lastReport.dids.vin || lastReport.connection.replace(/[^a-zA-Z0-9_-]/g, "_");
+    const rawTag = lastReport.dids.vin || lastReport.connection;
+    const tag = String(rawTag).replace(/[^a-zA-Z0-9_-]/g, "_");
     const blob = new Blob([JSON.stringify(lastReport, null, 2)], { type: "application/json" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -300,6 +307,10 @@
   });
 
   quitBtn.addEventListener("click", async () => {
+    if (heartbeatTimer) {
+      clearInterval(heartbeatTimer);
+      heartbeatTimer = null;
+    }
     try {
       await fetch("/api/shutdown", {
         method: "POST",
@@ -317,5 +328,7 @@
   modeSimBtn.addEventListener("click", () => setMode("sim"));
   refreshPortsBtn.addEventListener("click", refreshPorts);
 
-  loadHealth().then(refreshPorts);
+  refreshPorts();
+  sendHeartbeat();
+  heartbeatTimer = setInterval(sendHeartbeat, 10000);
 })();

@@ -2,9 +2,13 @@ package obd
 
 import (
 	"encoding/hex"
+	"fmt"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestParseRealWorldBN2020SVK(t *testing.T) {
@@ -154,5 +158,165 @@ func TestRealF10CaptureSVKMapping(t *testing.T) {
 	}
 	if report.UnmappedCount != 0 {
 		t.Fatalf("expected 0 unmapped entries, got %d", report.UnmappedCount)
+	}
+}
+
+func TestParseHwIsoTpWraparoundAndErrors(t *testing.T) {
+	// Build 17 lines (0..F..0) carrying 102 bytes
+	var lines []string
+	lines = append(lines, "SEARCHING...")
+	lines = append(lines, fmt.Sprintf("%03X", 102))
+	for i := 0; i < 17; i++ {
+		lines = append(lines, fmt.Sprintf("%X:%s", i&0x0F, strings.Repeat("AA", 6)))
+	}
+	out, err := ParseHwIsoTpResponse(strings.Join(lines, "\n"), "22F101", 0x63)
+	if err != nil {
+		t.Fatalf("expected wraparound parse success, got %v", err)
+	}
+	if len(out) != 102 {
+		t.Fatalf("expected 102 bytes, got %d", len(out))
+	}
+
+	// Sequence gap must fail
+	gap := "00C\n0:62F101010203\n2:040506070809"
+	if _, err := ParseHwIsoTpResponse(gap, "22F101", 0x63); err == nil {
+		t.Fatal("expected sequence mismatch error")
+	}
+
+	// Truncation must fail
+	trunc := "020\n0:62F101010203\n1:040506070809"
+	if _, err := ParseHwIsoTpResponse(trunc, "22F101", 0x63); err == nil {
+		t.Fatal("expected truncation error")
+	}
+
+	// Adapter error strings must fail cleanly
+	for _, msg := range []string{"BUFFER FULL", "CAN ERROR"} {
+		if _, err := ParseHwIsoTpResponse(msg, "22F101", 0x63); err == nil {
+			t.Fatalf("expected adapter error for %q", msg)
+		}
+	}
+}
+
+func TestRawCanConsumeCFWraparoundAndMismatch(t *testing.T) {
+	frames, err := ParseRawCanLines("SEARCHING...\n663 8 F1 2F 01 02 03 04 05 06\n663 8 F1 20 07 08 09 0A 0B 0C", 0x63)
+	if err != nil {
+		t.Fatalf("ParseRawCanLines failed: %v", err)
+	}
+	expectedSN := uint8(0x0F)
+	var payload []byte
+	if err := consumeCF(frames[0], &expectedSN, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if err := consumeCF(frames[1], &expectedSN, &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload) != 12 || expectedSN != 0x01 {
+		t.Fatalf("unexpected wraparound result len=%d sn=%d", len(payload), expectedSN)
+	}
+	if err := consumeCF(frames[0], &expectedSN, &payload); err == nil {
+		t.Fatal("expected sequence mismatch error")
+	}
+}
+
+func TestLoadFirmwareDbOverrideAndInvalidSchema(t *testing.T) {
+	dir := t.TempDir()
+	goodPath := filepath.Join(dir, "override.json")
+	goodJSON := `{
+		"schema_version": 1,
+		"head_unit": [{"class": "HWEL", "id": "0000018A", "variant": "Custom Test HU_CIC", "notes": "override"}],
+		"firmware": [{"class": "ENTD", "id": "00000777", "level": "Custom ENTD"}]
+	}`
+	if err := os.WriteFile(goodPath, []byte(goodJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	db, err := LoadFirmwareDb(goodPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _ := hex.DecodeString("0101000212081500000000000000000000010000018A003002A000000777001000")
+	svk, _ := ParseSVK(payload)
+	report := db.Annotate(svk)
+	if report.HeadUnitVariant != "Custom Test HU_CIC" || report.UnmappedCount != 0 {
+		t.Fatalf("override not applied cleanly: %+v", report)
+	}
+
+	badPath := filepath.Join(dir, "bad.json")
+	if err := os.WriteFile(badPath, []byte(`{"schema_version": 99}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := LoadFirmwareDb(badPath); err == nil {
+		t.Fatal("expected error for unsupported schema_version")
+	}
+}
+
+func TestParseEcuHexStrictValidation(t *testing.T) {
+	v, err := ParseEcuHex("0x63")
+	if err != nil || v != 0x63 {
+		t.Fatalf("expected 0x63, got 0x%02X err=%v", v, err)
+	}
+	for _, bad := range []string{"63ZZ", "1FF", "-1", "zz"} {
+		if _, err := ParseEcuHex(bad); err == nil {
+			t.Fatalf("expected error for invalid ECU hex %q", bad)
+		}
+	}
+}
+
+func TestValidatePortNameUnix(t *testing.T) {
+	if err := ValidatePortName("/dev/cu.usbserial-110"); err != nil {
+		t.Fatalf("expected valid macOS port, got %v", err)
+	}
+	for _, bad := range []string{"", "-f", "/dev/cu.../../etc/passwd", "/etc/passwd", "/dev/cu.bad name"} {
+		if err := ValidatePortName(bad); err == nil {
+			t.Fatalf("expected rejection for %q", bad)
+		}
+	}
+}
+
+type scriptedTransport struct {
+	replies []string
+	idx     int
+}
+
+func (s *scriptedTransport) WriteAll(_ []byte) error { return nil }
+func (s *scriptedTransport) ReadUntilPrompt(_ time.Duration) (string, error) {
+	if s.idx >= len(s.replies) {
+		return "NO DATA", nil
+	}
+	r := s.replies[s.idx]
+	s.idx++
+	return r, nil
+}
+func (s *scriptedTransport) ClearBuffers() error { return nil }
+func (s *scriptedTransport) Description() string { return "scripted" }
+func (s *scriptedTransport) Close() error        { return nil }
+
+func TestReadDIDOptionalSkipsUnsupportedOnly(t *testing.T) {
+	tr := &scriptedTransport{replies: []string{"7F2231", "7F2233"}}
+	stn := NewStnClient(tr, 0x63, FramingStnHw, nil)
+	uds := NewUdsClient(stn)
+
+	if _, ok, err := uds.ReadDIDOptional(0xF102); err != nil || ok {
+		t.Fatalf("expected NRC 0x31 to be skipped, got ok=%v err=%v", ok, err)
+	}
+	if _, _, err := uds.ReadDIDOptional(0xF190); err == nil {
+		t.Fatal("expected NRC 0x33 to propagate as error")
+	}
+}
+
+func TestSupplierSVKSummaryDecoded(t *testing.T) {
+	// Valid 2-entry SVK for F101 and 1-entry factory SVK for F102
+	f101 := "62F101010100011106078BFFFFFF00000000000001000000F7012828"
+	f102 := "62F102010100011106078BFFFFFF00000000000001000000F7012828"
+	tr := &scriptedTransport{replies: []string{f101, f102, "7F2231", "7F2231", "7F2231", "7F2231", "7F2231"}}
+	stn := NewStnClient(tr, 0x63, FramingStnHw, nil)
+	uds := NewUdsClient(stn)
+
+	snap, err := uds.QueryCicSnapshot()
+	if err != nil {
+		t.Fatalf("QueryCicSnapshot failed: %v", err)
+	}
+	if !strings.Contains(snap.SvkSupplierSummary, "2011-06-07") || !strings.Contains(snap.SvkSupplierSummary, "1 entries") {
+		t.Fatalf("unexpected SvkSupplierSummary: %q", snap.SvkSupplierSummary)
 	}
 }
